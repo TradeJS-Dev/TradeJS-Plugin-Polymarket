@@ -1,0 +1,74 @@
+# Polymarket для TradeJS
+
+[English](README.md)
+
+Наблюдайте за одним проверенным вручную исходом заседания ФРС через [публичный стакан](https://docs.polymarket.com/market-data/prices-order-books). При покупке по 0,59 и продаже по 0,61 середина равна 60%, а разница составляет два процентных пункта. Пакет не использует кошелёк, не подписывает сообщения и не выставляет заявки.
+
+## Подключение
+
+Нужны Node.js 24, Yarn 4, PostgreSQL и сборка [TradeJS](https://github.com/TradeJS-Dev/TradeJS) с поддержкой `discrete` из ADR 0009. Типы TradeJS 3.1.30 ещё не содержат этого контракта. Соберите локальный архив в каталоге пакета.
+
+```sh
+yarn install --immutable
+yarn checks
+yarn pack -o tradejs-plugin-polymarket-0.1.0.tgz
+```
+
+1. В тестовом Project выполните `yarn add file:../tradejs-plugin-polymarket/tradejs-plugin-polymarket-0.1.0.tgz`.
+2. В `tradejs.config.ts` добавьте `'@tradejs/plugin-polymarket'` в `dataProviders`. Задайте постоянное значение `dataProviderScope` для этого проекта и условий доступа.
+3. Передайте `createObserveInputs(link)` из пакета в `dataInputs` стратегии. Режим `observe` сохраняет значения в `decision.inputs`. На торговые решения он не влияет.
+
+## Проверка и расписание
+
+Свяжите `eventId` вида `us.fomc.decision:<calendar-id>` с вручную проверенным [рынком Gamma](https://docs.polymarket.com/api-reference/markets/list-markets). Сохраните идентификаторы строками. Вычислите `hashRules(question, description)` по проверенному тексту. При смене даты, правил или исхода нужна новая версия связи. Укажите `closedAt` и `eventAt`, когда они известны. Самая ранняя граница завершает оба ряда. Выбор по заголовку исключён. Проверьте доступ в регионе запуска и разрешение на хранение.
+
+`planCollection(link, now, ledger)` даёт одно задание `data:sync` для `polymarket.outcomeQuotes` либо `null` вне последних 24 часов. Планировщик хранит номер последней минуты и остаток запросов для каждого события. До запуска зарезервируйте `job.maxRequests`. Один снимок требует проверки Gamma и чтения стакана. Передайте границы задания, объект `global`, бюджет и параметры в виде JSON. Ошибка сети не продлевает срок котировки.
+
+Для `outcomeMidPct` и `outcomeSpreadPp` нужны обе стороны с положительными объёмами. По умолчанию допустимы возраст до 120 секунд и разница до пяти процентных пунктов. Для `outcomeMidChange1hPp` те же проверки выполняются часом ранее по той же связи. Если тогда середина составляла 54%, изменение равно +6 п. п.
+
+## Диагностическая история
+
+Чтобы добавить `polymarket.outcomeHistory`, укажите положительное значение `reconstructionDelayMs` в параметрах второго аргумента. Загрузите этот набор через `data:backfill`. Для ретроспективного выбора задайте `historical: true`. Тогда доступна только история. `outcomePricePct` учитывает исходный шаг и появляется на одну минуту после окончания интервала и задержки. История не заполняет пропуски стакана.
+
+В примере рынок и заседание уже проверены, а планировщик ведёт учёт запросов.
+
+```ts
+import {
+  createObserveInputs,
+  hashRules,
+  planCollection,
+  type Link,
+} from '@tradejs/plugin-polymarket';
+
+const link: Link = {
+  eventId: 'us.fomc.decision:' + event.id,
+  marketId: market.id,
+  conditionId: market.conditionId,
+  tokenId: verifiedYesTokenId,
+  side: 'Yes',
+  rulesHash: await hashRules(market.question, market.description),
+  version: 1,
+  confirmedAt: event.verifiedAt,
+  validFrom: event.verifiedAt,
+  validTo: event.scheduledAt,
+  observeUntil: event.scheduledAt,
+};
+const dataInputs = createObserveInputs(link, {
+  maxAgeMs: 120000,
+  maxSpreadPp: 5,
+});
+const job = planCollection(link, Date.now(), ledger);
+```
+
+## Проверка
+
+Проверьте разрешение на сбор и хранение данных до первого запроса. Время в командах задаётся в миллисекундах UTC, правая граница исключается. Бюджет `maxRequests` включает повторы. Для точного повтора сохраните `snapshot` из отчёта. Реконструкция доступна только в диагностическом режиме.
+
+Из Project с настройками тестового PostgreSQL в `.env` запустите проверку типов, записи и повтора. Тест использует временные таблицы и искусственные ответы HTTP.
+
+```sh
+export TRADEJS_FRAMEWORK_REPOSITORY_ROOT=/path/to/TradeJS
+node --env-file=.env --test ../tradejs-plugin-polymarket/test/archive.integration.mjs
+```
+
+[Лицензия MIT](LICENSE)

@@ -115,23 +115,27 @@ export function matching(r: Reader, p: Config) {
 const round = (x: number) => Number(x.toFixed(10));
 export function projectBook(r: Reader, raw: Values): Projection {
   const p = settings(raw),
-    rows = matching(r, p),
+    rows = matching(r, p).filter(
+      (row) =>
+        row.provenance === 'observed' &&
+        Number.isSafeInteger(row.observedAt) &&
+        row.observedAt <= row.availableAt,
+    ),
     w = windowOf(p);
-  if (
-    rows.some((row) => ['changed', 'closed'].includes(String(row.value.state)))
-  )
+  if (p.historical || rows.some((row) => row.value.state !== 'active'))
     return { status: 'unavailable', values: {} };
   function sample(t: number) {
     const row = rows
-      .filter((x) => x.availableAt <= t)
+      .filter((x) => x.availableAt <= t && x.kind === 'tick' && x.eventAt <= t)
       .sort(
         (a, b) => b.availableAt - a.availableAt || b.observedAt - a.observedAt,
       )[0];
-    if (!row) return null;
+    if (!row || row.kind !== 'tick') return null;
     const { sourceAt, receivedAt, bid, ask, bidSize, askSize } = row.value;
     if (
       typeof sourceAt !== 'number' ||
       typeof receivedAt !== 'number' ||
+      receivedAt !== row.eventAt ||
       sourceAt > receivedAt ||
       sourceAt < w.from ||
       receivedAt > t

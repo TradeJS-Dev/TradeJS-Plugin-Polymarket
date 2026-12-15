@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Наблюдайте за одним проверенным вручную исходом заседания ФРС через [публичный стакан](https://docs.polymarket.com/market-data/prices-order-books). При покупке по 0,59 и продаже по 0,61 середина равна 60%, а разница составляет два процентных пункта. Пакет не использует кошелёк, не подписывает сообщения и не выставляет заявки.
+Передавайте в AI Gate и бэктест середину и спред [публичного стакана Polymarket](https://docs.polymarket.com/market-data/prices-order-books) для одного проверенного исхода заседания ФРС. При лучшей цене покупки 0,59 и продажи 0,61 середина равна 60%, спред равен двум процентным пунктам. Пакет не использует кошелёк, не подписывает сообщения и не выставляет заявки.
 
 ## Подключение
 
@@ -11,12 +11,12 @@
 ```sh
 yarn install --immutable
 yarn checks
-yarn pack -o tradejs-plugin-polymarket-0.1.0.tgz
+yarn pack -o tradejs-plugin-polymarket-0.2.0.tgz
 ```
 
-1. В тестовом Project выполните `yarn add file:../tradejs-plugin-polymarket/tradejs-plugin-polymarket-0.1.0.tgz`.
+1. В тестовом Project выполните `yarn add file:../tradejs-plugin-polymarket/tradejs-plugin-polymarket-0.2.0.tgz`.
 2. В `tradejs.config.ts` добавьте `'@tradejs/plugin-polymarket'` в `dataProviders`. Задайте постоянное значение `dataProviderScope` для этого проекта и условий доступа.
-3. Передайте `createObserveInputs(link)` из пакета в `dataInputs` стратегии. Режим `observe` сохраняет значения в `decision.inputs`. На торговые решения он не влияет.
+3. Для наблюдения передайте `createObserveInputs(link)` из пакета в `dataInputs` стратегии. Режим `observe` сохраняет значения в `decision.inputs`. На торговые решения он не влияет.
 
 ## Проверка и расписание
 
@@ -28,7 +28,7 @@ yarn pack -o tradejs-plugin-polymarket-0.1.0.tgz
 
 ## Диагностическая история
 
-Чтобы добавить `polymarket.outcomeHistory`, укажите положительное значение `reconstructionDelayMs` в параметрах второго аргумента. Загрузите этот набор через `data:backfill`. Для ретроспективного выбора задайте `historical: true`. Тогда доступна только история. `outcomePricePct` учитывает исходный шаг и появляется на одну минуту после окончания интервала и задержки. История не заполняет пропуски стакана.
+Чтобы добавить `polymarket.outcomeHistory`, укажите положительное значение `reconstructionDelayMs` во втором аргументе `createObserveInputs(link, options)`. Загрузите этот набор через `data:backfill`. Для ретроспективного выбора задайте `historical: true`. Тогда доступна только история. `outcomePricePct` учитывает исходный шаг и появляется на одну минуту после окончания интервала и задержки. История не заполняет пропуски стакана.
 
 В примере рынок и заседание уже проверены, а планировщик ведёт учёт запросов.
 
@@ -59,6 +59,24 @@ const dataInputs = createObserveInputs(link, {
 });
 const job = planCollection(link, Date.now(), ledger);
 ```
+
+## AI Gate и бэктесты
+
+Используйте проверенную заранее связь `link` из примера выше. Снимок стакана доступен после записи в архив и только до окончания окна наблюдения. При `includeHourChange: true` добавляется изменение за час. Без подходящего снимка часом ранее оно равно `null`. Историческую цену и связь с `historical: true` подключить к AI Gate нельзя.
+
+```ts
+import { createGateBinding } from '@tradejs/plugin-polymarket';
+
+const binding = createGateBinding(link, { mode: 'optional' });
+const contextRequirements = { dataProviders: binding.requirements };
+const dataInputs = binding.dataInputs;
+```
+
+В манифесте стратегии добавьте `contextRequirements.dataProviders`, в настройках этой стратегии в Project укажите `dataInputs`. Для повтора передайте в `backtest` оба аргумента в формате JSON — `--dataInputs` со списком входов и `--dataSnapshot` с сохранённым снимком архива.
+
+В `postProcessLocalAnalysis` читайте `payload.featureSnapshot?.values['providers.polymarket.outcomeQuotes.outcomeMidPct']`. При `optional` обработайте пропуск отдельно, сохраняя различие между `null` и нулём. При `required` отсутствие любого выбранного значения блокирует вход и увеличение позиции.
+
+Версия 0.2.0 использует `@tradejs/types@^3.1.31-beta.348`. Для правил бэктеста с путями вида `registered.providers.polymarket.outcomeQuotes.outcomeMidPct` нужна сборка TradeJS с поддержкой этих путей. В `beta.348` её ещё нет. При переходе с 0.1.0 пересоздайте привязки через функции пакета для `projectionVersion: 2`. Архив сохраняет `schemaVersion: 1`. Для точного повтора старых решений оставьте прежнюю версию пакета.
 
 ## Проверка
 

@@ -80,6 +80,54 @@ const run = (b = book, m = market, p = link) =>
   });
 const project = (rows, asOf = now + 1000, p = link) =>
   quotes.project({ asOf, rows, subject: 'global' }, p);
+test('only prospective quotes can be bound to the gate, with an explicit hour opt-in', () => {
+  const { dataInputs, requirements } = pkg.createGateBinding(link);
+  assert.equal(dataInputs[0].mode, 'optional');
+  assert.equal(dataInputs[0].projectionVersion, 2);
+  assert.deepEqual(requirements[0].fields, [
+    'outcomeMidPct',
+    'outcomeSpreadPp',
+  ]);
+  const all = pkg.createGateBinding(link, {
+    mode: 'required',
+    includeHourChange: true,
+  });
+  assert.equal(all.dataInputs[0].mode, 'required');
+  assert.deepEqual(all.requirements[0].fields, Object.keys(quotes.fields));
+  assert.ok(Object.values(quotes.fields).every((f) => f.ai));
+  assert.equal(history.observeOnly, true);
+  assert.equal(history.fields.outcomePricePct.ai, false);
+  assert.throws(() => pkg.createGateBinding({ ...link, historical: true }));
+  assert.throws(() => quotes.parseParams({ ...link, historical: true }));
+  assert.throws(() =>
+    pkg.createGateBinding({ ...link, confirmedAt: link.observeUntil }),
+  );
+  assert.throws(() =>
+    pkg.createGateBinding(link, { reconstructionDelayMs: 60000 }),
+  );
+  assert.throws(() => pkg.createGateBinding(link, { mode: 'observe' }));
+});
+test('never substitutes a reconstructed tick or a late arrival for an observed book', async () => {
+  const [row] = observed((await run()).rows, now + 100);
+  assert.equal(project([row], row.availableAt - 1).status, 'unavailable');
+  assert.equal(project([row], row.availableAt).values.outcomeMidPct, 60);
+  assert.equal(project([row], now + 120000).values.outcomeMidPct, 60);
+  for (const v of [
+    { ...row, provenance: 'reconstructed' },
+    { ...row, observedAt: now + 2000 },
+    { ...row, value: { ...row.value, state: 'unknown' } },
+  ]) {
+    assert.equal(project([v]).status, 'unavailable');
+  }
+  const closed = {
+    ...row,
+    observedAt: now + 2000,
+    availableAt: now + 2000,
+    value: { ...row.value, state: 'closed' },
+  };
+  assert.equal(project([row, closed], now + 1999).values.outcomeMidPct, 60);
+  assert.equal(project([row, closed], now + 2000).status, 'unavailable');
+});
 test('manual link, exact decimal token and event budget are mandatory', async () => {
   for (const patch of [
     { eventId: 'Fed Rates' },

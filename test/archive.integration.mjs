@@ -125,6 +125,33 @@ test('collects polymarket in PostgreSQL and replays a pinned decision offline', 
   const [input, history] = pkg.createObserveInputs(link, {
     reconstructionDelayMs: 60000,
   });
+  const { projectAiFeatures } = host('@tradejs/core/aiFeatures');
+  const gate = async (snapshot, time, includeHourChange = false) => {
+    const { requirements, dataInputs } = pkg.createGateBinding(link, {
+      mode: 'required',
+      includeHourChange,
+    });
+    const plan = await createDataPlan(
+      root,
+      'BTCUSDT',
+      { contextRequirements: { dataProviders: requirements } },
+      { inputs: dataInputs, snapshot },
+    );
+    const frame = await resolveDataFrame(plan, time);
+    const signal = {
+      additionalIndicators: { baseContext: { providers: frame.providers } },
+    };
+    return {
+      blocked: frame.blocked,
+      values: projectAiFeatures(frame.features, { signal, payload: {} }).values,
+    };
+  };
+  await assert.rejects(
+    createDataPlan(root, 'BTCUSDT', undefined, {
+      inputs: [{ ...history, mode: 'optional' }],
+    }),
+    /only supports observe/,
+  );
   let closed = false;
   const http = t.mock.method(globalThis, 'fetch', async (url) => {
     if (url.host === 'gamma-api.polymarket.com')
@@ -165,8 +192,32 @@ test('collects polymarket in PostgreSQL and replays a pinned decision offline', 
   const [row] = (await archive(q, a.snapshot)).rows;
   const decision = await read(input, a.snapshot, row.availableAt);
   assert.equal(decision.inputs[input.dataset].values.outcomeMidPct, 60);
+  assert.match(
+    (await gate(a.snapshot, row.availableAt - 1)).blocked,
+    /DATA_PROVIDER_UNAVAILABLE/,
+  );
+  const first = await gate(a.snapshot, row.availableAt);
+  assert.deepEqual(first, {
+    blocked: undefined,
+    values: {
+      'providers.polymarket.outcomeQuotes.outcomeMidPct': 60,
+      'providers.polymarket.outcomeQuotes.outcomeSpreadPp': 2,
+    },
+  });
+  const noAnchor = await gate(a.snapshot, row.availableAt, true);
+  assert.match(noAnchor.blocked, /DATA_PROVIDER_UNAVAILABLE/);
+  assert.equal(
+    noAnchor.values['providers.polymarket.outcomeQuotes.outcomeMidChange1hPp'],
+    null,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
   closed = true;
   const b = await collectProvider(q);
+  assert.deepEqual(await gate(b.snapshot, row.availableAt), first);
+  assert.match(
+    (await gate(b.snapshot, Date.now() + 50)).blocked,
+    /DATA_PROVIDER_UNAVAILABLE/,
+  );
   assert.equal(
     (await read(input, b.snapshot, Date.now() + 50)).inputs[input.dataset]
       .status,

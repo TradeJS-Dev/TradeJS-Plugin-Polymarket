@@ -1,60 +1,21 @@
-import type { AiFeaturePrimitive } from '@tradejs/types';
-// Minimal structural subset while published types predate data providers.
-// test/host-contract.mts checks the built declarations against TradeJS.
-export type Values = Readonly<Record<string, AiFeaturePrimitive>>;
-export type Request = {
-  from: number;
-  to: number;
-  subjects: readonly string[];
-  operation: 'sync' | 'backfill';
-  params: Values;
-  maxRequests: number;
-  signal: AbortSignal;
-};
-export interface IO {
-  read(input: {
-    resource: string;
-    query: Readonly<Record<string, string>>;
-    deadlineAt?: number;
-  }): AsyncIterable<Uint8Array>;
-}
-export type Origin = {
-  subject: string;
-  provenance: 'observed' | 'reconstructed';
-  availableAt?: number;
-};
-type Period = { kind: 'period'; start: number; end: number };
-type Tick = { kind: 'tick'; eventAt: number; sequence: string };
-export type Row = Origin &
-  Tick & {
-    key: string;
-    publishedAt: null;
-    value: Values;
-  };
-export type Coverage = Origin & { from: number; to: number };
+import type {
+  CollectorIO as IO,
+  DataParams as Values,
+  DataRecord,
+  DataCoverageInterval,
+  DataInput,
+} from '@tradejs/types';
+export type { IO, Values };
+export type {
+  DataRequest as Request,
+  DataReader as Reader,
+  DataProjection as Projection,
+} from '@tradejs/types';
 export type Page = {
-  rows: Row[];
-  coverage: Coverage[];
+  rows: DataRecord[];
+  coverage: DataCoverageInterval[];
   cursor: null;
   complete: true;
-};
-export type Observation = (Period | Tick | { kind: 'event' }) & {
-  subject: string;
-  value: Values;
-  availableAt: number;
-  observedAt: number;
-};
-export type Reader = {
-  subject: string;
-  asOf: number;
-  rows: readonly Observation[];
-};
-export type Projection = {
-  values: Values;
-  periodEnd?: number;
-  missing?: Record<string, string>;
-  status?: 'partial' | 'unavailable' | 'stale';
-  diagnostics?: Values;
 };
 
 export const day = 86400000;
@@ -97,24 +58,23 @@ export async function read(
 export function delayOf(x: unknown) {
   return x == null ? null : integer(x, 1, 365 * day);
 }
-export function field(
-  scope: 'global' | 'target' | 'benchmark',
-  unit: string,
-  description: string,
-) {
-  return { scope, unit, description, ai: false };
-}
-export const version = { schemaVersion: 1, projectionVersion: 1 } as const;
 export const source = {
-  ...version,
+  schemaVersion: 1,
   kind: 'features',
   discrete: true,
-  observeOnly: true,
   subject: { kind: 'global' },
 } as const;
-export const observe = (dataset: string, params: Values) => ({
-  dataset,
-  ...version,
-  mode: 'observe' as const,
+export const observe = (
+  {
+    id,
+    schemaVersion,
+    projectionVersion,
+  }: { id: string; schemaVersion: number; projectionVersion: number },
+  params: Values,
+): DataInput => ({
+  dataset: id,
+  schemaVersion,
+  projectionVersion,
+  mode: 'observe',
   params,
 });
